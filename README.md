@@ -280,6 +280,26 @@ conversion-train --data data/synthetic/conversion.csv --output reports/synthetic
 pytest
 ```
 
+### Synthetic rate calibration (0.3.2)
+
+`--target-rate` sets the mean conditional probability before Bernoulli sampling, not a quota
+on observed labels. The sampled conversion rate can differ, and very rare targets or small
+fixtures can contain only one class; such a fixture need not be suitable for stratified training.
+Synthetic rates are caller assumptions, not measured user baselines or real-world performance.
+
+The previous generator searched a fixed intercept interval and could silently miss accepted
+upper- or lower-tail targets. It now extends only an insufficient endpoint using the requested
+log-odds and the generated feature-score range, with overflow-safe tail probabilities. The
+historical search path is retained when its interval already covers the target. Regression
+tests inspect probabilities before label sampling, distinguish different high-rate targets,
+and preserve the default seeded fixture. They also run against the installed wheel.
+Finite real targets must lie strictly between zero and one; targets that cannot meet the
+final relative mean-probability tolerance of `1e-10` (zero absolute tolerance) are rejected
+before label sampling or output. Invalid CLI inputs exit with an argument error, not a
+misleading generated fixture.
+This fixes fixture generation only: source benchmark reports, model/split/decision rules,
+and the missing real user-level baseline and observation coverage are unchanged.
+
 Run the optional point-in-time systems verification with Java 17 and PySpark 4.2:
 
 ```bash
