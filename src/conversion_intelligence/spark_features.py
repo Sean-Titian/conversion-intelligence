@@ -85,10 +85,14 @@ def build_spark_sql_features(
     ).createOrReplaceTempView("page_events")
 
     rows = spark.sql(load_point_in_time_sql()).orderBy("score_id").collect()
-    output = pd.DataFrame(
-        [row.asDict(recursive=True) for row in rows],
-        columns=OUTPUT_COLUMNS,
-    )
+    # Read nullable BIGINT fields directly from Spark rows. Letting Pandas
+    # infer a dtype from Python ints and None can round exact microseconds.
+    nullable_integers = {"feature_max_event_at_us", "seconds_since_last_page_view"}
+    columns = {}
+    for column in OUTPUT_COLUMNS:
+        values = [row[column] for row in rows]
+        columns[column] = pd.array(values, dtype="Int64") if column in nullable_integers else values
+    output = pd.DataFrame(columns)
     return canonicalize_feature_frame(output)
 
 

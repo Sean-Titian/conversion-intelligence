@@ -193,8 +193,11 @@ def canonicalize_feature_frame(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _event_score_pairs(inputs: ValidatedPointInTimeInputs) -> pd.DataFrame:
+    # A request from a session with no events creates a null on the right of
+    # the left join. Preserve microseconds, including integers above 2**53.
+    event_clocks = {column: "Int64" for column in ("event_at_us", "available_at_us")}
     return inputs.score_requests.merge(
-        inputs.page_events,
+        inputs.page_events.astype(event_clocks),
         on="session_id",
         how="left",
         validate="many_to_many",
@@ -223,12 +226,12 @@ def build_reference_features(
     eligible_pairs = pairs.loc[eligible, ["score_id", "event_at_us", "page_category"]]
     if eligible_pairs.empty:
         aggregates = pd.DataFrame(
-            columns=(
-                "score_id",
-                "pages_observed_at_score_time",
-                "unique_page_categories_observed",
-                "feature_max_event_at_us",
-            )
+            {
+                "score_id": pd.Series(dtype=inputs.score_requests["score_id"].dtype),
+                "pages_observed_at_score_time": pd.Series(dtype="Int64"),
+                "unique_page_categories_observed": pd.Series(dtype="Int64"),
+                "feature_max_event_at_us": pd.Series(dtype="Int64"),
+            }
         )
     else:
         aggregates = (
@@ -240,6 +243,7 @@ def build_reference_features(
             )
             .reset_index()
         )
+        aggregates = aggregates.astype({"feature_max_event_at_us": "Int64"})
 
     base = inputs.score_requests.merge(
         inputs.sessions,

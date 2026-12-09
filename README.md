@@ -47,6 +47,10 @@ reference row-for-row, future poison events leave every feature unchanged, and a
 calculation matches its batch row. See the [aggregate verification record](reports/point-in-time-pipeline.json)
 and [full contract](docs/point-in-time-features.md).
 
+Version 0.3.3 preserves integer microseconds through nullable joins and Spark collection, and floors
+elapsed seconds without floating-point rounding. A synthetic cutoff regression covers a page
+arriving one microsecond late in a batch that also contains a request with no events.
+
 These counts test transformation behavior, not customer behavior. The pipeline does not invent
 timestamps for the restricted source table, change any source benchmark metric, establish
 distributed scale, or demonstrate an operated online feature service. This milestone does not

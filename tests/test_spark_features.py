@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 pyspark = pytest.importorskip("pyspark")
@@ -21,6 +22,7 @@ from conversion_intelligence.spark_features import (  # noqa: E402
     write_verification_report,
 )
 from conversion_intelligence.synthetic_events import (  # noqa: E402
+    SyntheticEventBundle,
     SyntheticEventConfig,
     generate_synthetic_event_bundle,
 )
@@ -88,4 +90,24 @@ def test_spark_sql_preserves_the_empty_score_request_contract(spark) -> None:
 
     assert list(candidate.columns) == list(OUTPUT_COLUMNS)
     assert candidate.empty
+    assert_exact_feature_parity(reference, candidate)
+
+
+def test_spark_sql_preserves_nullable_microseconds_and_floors_long_durations(
+    spark, wide_epoch_bundle: SyntheticEventBundle,
+) -> None:
+    bundle = wide_epoch_bundle
+    inputs = validate_point_in_time_inputs(
+        bundle.sessions, bundle.score_requests, bundle.page_events
+    )
+    reference = build_reference_features(inputs).features
+    candidate = build_spark_sql_features(spark, inputs)
+
+    assert list(candidate["pages_observed_at_score_time"]) == [1, 0, 1]
+    assert candidate.loc[0, "feature_max_event_at_us"] == 2**53 + 3
+    assert pd.isna(candidate.loc[1, "feature_max_event_at_us"])
+    assert pd.isna(candidate.loc[1, "seconds_since_last_page_view"])
+    # A duration just one microsecond below the next second must not round upward.
+    assert candidate.loc[2, "seconds_since_session_start"] == 9_007_199_999
+    assert candidate.loc[2, "seconds_since_last_page_view"] == 9_007_199_999
     assert_exact_feature_parity(reference, candidate)

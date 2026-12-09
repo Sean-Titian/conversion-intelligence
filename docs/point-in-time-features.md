@@ -92,6 +92,20 @@ none of the session's feature rows change. This is evidence of engine parity and
 row-context invariance at the transformation boundary—not train/serve parity or evidence that an
 online feature service has been built or operated.
 
+### Clock precision at the cutoff
+
+Nullable event clocks stay as integers through Pandas joins and Spark collection. Otherwise, a
+request with no matching event can make the integer clock column floating-point, changing a
+neighboring request's cutoff comparison or reported event time. Spark also divides non-negative
+microsecond durations by one million using integer division so flooring cannot round up.
+
+A fixed synthetic regression near the floating-point precision boundary pairs a request with
+events and a request with no history. It checks that a page one microsecond before scoring is
+visible if available exactly at the cutoff, and that another page arriving one microsecond after
+the cutoff remains excluded. The eligible timestamp is unchanged by batching. A separate extreme
+duration checks both floored time features against exact integer expectations. These are numeric
+stress cases for the transformation, not realistic session lengths or model-performance evidence.
+
 ### Output semantic invariants
 
 The shared canonicalizer validates more than engine agreement. From package 0.2.2, every output

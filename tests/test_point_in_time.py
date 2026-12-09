@@ -21,6 +21,7 @@ from conversion_intelligence.spark_features import (
     assert_exact_feature_parity,
 )
 from conversion_intelligence.synthetic_events import (
+    SyntheticEventBundle,
     SyntheticEventConfig,
     generate_synthetic_event_bundle,
 )
@@ -101,6 +102,32 @@ def test_single_request_matches_its_batch_feature_row() -> None:
     pd.testing.assert_frame_equal(
         expected.reset_index(drop=True), single.reset_index(drop=True)
     )
+
+
+def test_reference_keeps_microseconds_exact_with_a_no_event_request(
+    wide_epoch_bundle: SyntheticEventBundle,
+) -> None:
+    bundle = wide_epoch_bundle
+    batch = build_reference_features(
+        validate_point_in_time_inputs(bundle.sessions, bundle.score_requests, bundle.page_events)
+    )
+    single = build_reference_features(
+        validate_point_in_time_inputs(
+            bundle.sessions.iloc[:1], bundle.score_requests.iloc[:1], bundle.page_events.iloc[:3]
+        )
+    )
+
+    assert batch.audit.eligible_event_score_pairs == 2
+    assert batch.audit.exact_score_boundary_pairs_excluded == 1
+    assert batch.audit.exact_availability_boundary_pairs_included == 1
+    assert batch.audit.late_event_score_pairs_excluded == 1
+    assert batch.audit.zero_history_score_requests == 1
+    assert list(batch.features["pages_observed_at_score_time"]) == [1, 0, 1]
+    assert batch.features.loc[0, "feature_max_event_at_us"] == 2**53 + 3
+    assert batch.features.loc[0, "seconds_since_last_page_view"] == 0
+    assert pd.isna(batch.features.loc[1, "feature_max_event_at_us"])
+    assert pd.isna(batch.features.loc[1, "seconds_since_last_page_view"])
+    pd.testing.assert_frame_equal(batch.features.iloc[:1], single.features, check_exact=True)
 
 
 def test_model_feature_allowlist_excludes_keys_audit_times_and_outcomes() -> None:

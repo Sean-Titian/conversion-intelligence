@@ -29,7 +29,7 @@
   },
   "data_classification": "synthetic",
   "engine": {
-    "query_sha256": "43ec052e4f9f61c2a446184e7233931c3dd4426fce38afdb38944a9e0fc878f0",
+    "query_sha256": "0ae56091b8a58b0360aea1b13d177a24d84bc827873428aabe38d6c687ba041b",
     "spark_sql_timezone": "UTC",
     "spark_version": "4.2.0"
   },

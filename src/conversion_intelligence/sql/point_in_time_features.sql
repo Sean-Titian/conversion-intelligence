@@ -27,10 +27,8 @@ SELECT
     sessions.age,
     sessions.new_user,
     sessions.source,
-    CAST(
-        (score_requests.score_at_us - sessions.session_start_at_us) / 1000000
-        AS BIGINT
-    ) AS seconds_since_session_start,
+    (score_requests.score_at_us - sessions.session_start_at_us) DIV 1000000
+        AS seconds_since_session_start,
     COALESCE(page_features.pages_observed_at_score_time, 0)
         AS pages_observed_at_score_time,
     COALESCE(page_features.unique_page_categories_observed, 0)
@@ -38,10 +36,7 @@ SELECT
     page_features.feature_max_event_at_us,
     CASE
         WHEN page_features.feature_max_event_at_us IS NULL THEN NULL
-        ELSE CAST(
-            (score_requests.score_at_us - page_features.feature_max_event_at_us) / 1000000
-            AS BIGINT
-        )
+        ELSE (score_requests.score_at_us - page_features.feature_max_event_at_us) DIV 1000000
     END AS seconds_since_last_page_view
 FROM score_requests
 INNER JOIN sessions
