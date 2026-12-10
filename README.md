@@ -50,6 +50,9 @@ and [full contract](docs/point-in-time-features.md).
 Version 0.3.3 preserves integer microseconds through nullable joins and Spark collection, and floors
 elapsed seconds without floating-point rounding. A synthetic cutoff regression covers a page
 arriving one microsecond late in a batch that also contains a request with no events.
+Version 0.3.4 validates original output scalars before integer conversion: out-of-range
+integers and ambiguous floating-point timestamps are rejected, while exact integers survive
+beside missing history.
 
 These counts test transformation behavior, not customer behavior. The pipeline does not invent
 timestamps for the restricted source table, change any source benchmark metric, establish

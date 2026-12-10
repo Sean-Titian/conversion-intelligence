@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -194,6 +195,98 @@ def test_nonmissing_nullable_engine_float_values_are_normalized_without_truncati
     assert result.loc[0, "seconds_since_last_page_view"] == 1
     assert str(result["feature_max_event_at_us"].dtype) == "Int64"
     assert str(result["seconds_since_last_page_view"].dtype) == "Int64"
+
+
+def _zero_history(frame: pd.DataFrame) -> None:
+    frame["pages_observed_at_score_time"] = 0
+    frame["unique_page_categories_observed"] = 0
+    frame["feature_max_event_at_us"] = pd.NA
+    frame["seconds_since_last_page_view"] = pd.NA
+
+
+def test_unsigned_score_clock_cannot_wrap_to_valid_negative_epoch() -> None:
+    frame = _valid_output()
+    _zero_history(frame)
+    frame["score_at_us"] = pd.Series([2**63], dtype="uint64")
+    _assert_rejected_without_identifiers(frame)
+
+
+@pytest.mark.parametrize(
+    "value", [-(2**63) - 1, 2**63, 5_000_000.0, np.bool_(True), np.timedelta64(5, "us")]
+)
+def test_required_numeric_clock_rejects_invalid_scalars_before_cast(value: object) -> None:
+    frame = _valid_output()
+    _zero_history(frame)
+    frame["score_at_us"] = pd.Series([value], dtype=object)
+    _assert_rejected_without_identifiers(frame)
+
+
+@pytest.mark.parametrize("clock", [-(2**63), 2**63 - 2])
+def test_signed_clock_boundaries_preserve_exact_integers(clock: int) -> None:
+    frame = _valid_output()
+    frame["score_at_us"] = [clock + 1]
+    frame["feature_max_event_at_us"] = pd.Series([clock], dtype=object)
+    frame["seconds_since_last_page_view"] = 0
+    result = canonicalize_feature_frame(frame)
+    assert int(result.loc[0, "score_at_us"]) == clock + 1
+    assert int(result.loc[0, "feature_max_event_at_us"]) == clock
+    assert str(result["score_at_us"].dtype) == "int64"
+    assert str(result["feature_max_event_at_us"].dtype) == "Int64"
+
+
+@pytest.mark.parametrize("missing", [None, pd.NA, float("nan")])
+def test_nullable_object_clock_preserves_large_integer_next_to_missing(missing: object) -> None:
+    event_at = 2**53 + 3
+    with_history, no_history = _valid_output(), _valid_output()
+    with_history["score_id"] = ["synthetic_score_a"]
+    with_history["score_at_us"] = [event_at + 100]
+    no_history["score_id"] = ["synthetic_score_b"]
+    frame = pd.concat([with_history, no_history], ignore_index=True)
+    frame["pages_observed_at_score_time"] = [2, 0]
+    frame["unique_page_categories_observed"] = [2, 0]
+    frame["feature_max_event_at_us"] = pd.Series([event_at, missing], dtype=object)
+    frame["seconds_since_last_page_view"] = pd.Series([0, missing], dtype=object)
+
+    result = canonicalize_feature_frame(frame)
+    assert int(result.loc[0, "feature_max_event_at_us"]) == event_at
+    assert pd.isna(result.loc[1, "feature_max_event_at_us"])
+    assert pd.isna(result.loc[1, "seconds_since_last_page_view"])
+
+
+@pytest.mark.parametrize("clock", [-(2**63) - 1, 2**63, float("inf"), -1.25])
+def test_nullable_clock_rejects_overflow_or_nonintegrality(clock: object) -> None:
+    frame = _valid_output()
+    frame["feature_max_event_at_us"] = pd.Series([clock], dtype=object)
+    _assert_rejected_without_identifiers(frame)
+
+
+@pytest.mark.parametrize(("dtype", "cutoff"), [(np.float32, 2**24), (np.float64, 2**53)])
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("column_dtype", ["native", "nullable", "object"])
+def test_nullable_float_precision_follows_original_dtype(
+    dtype: type, cutoff: int, sign: int, column_dtype: str
+) -> None:
+    frame = _valid_output()
+    frame["seconds_since_last_page_view"] = 0
+    safe = sign * (cutoff - 1)
+    frame["score_at_us"] = [safe + 1]
+    storage = {"native": dtype, "nullable": dtype.__name__.capitalize(), "object": object}[
+        column_dtype
+    ]
+    frame["feature_max_event_at_us"] = pd.Series([dtype(safe)], dtype=storage)
+    result = canonicalize_feature_frame(frame)
+    assert int(result.loc[0, "feature_max_event_at_us"]) == safe
+
+    ambiguous = sign * cutoff
+    frame["score_at_us"] = [ambiguous + 1]
+    frame["feature_max_event_at_us"] = pd.Series([dtype(ambiguous)], dtype=storage)
+    _assert_rejected_without_identifiers(frame)
+
+
+def test_invalid_score_key_is_rejected_before_sorting_mixed_types() -> None:
+    frame = pd.concat([_valid_output(), _valid_output()], ignore_index=True)
+    frame["score_id"] = pd.Series(["synthetic_score_a", 42], dtype=object)
+    _assert_rejected_without_identifiers(frame)
 
 
 def test_empty_output_retains_canonical_schema() -> None:

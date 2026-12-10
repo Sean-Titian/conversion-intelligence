@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from importlib import resources
-from numbers import Integral, Real
+from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -35,6 +35,8 @@ MODEL_FEATURE_COLUMNS = tuple(
     not in IDENTIFIER_COLUMNS
     | {"score_at_us", "feature_max_event_at_us"}
 )
+INT64_MIN = -(1 << 63)
+INT64_MAX = (1 << 63) - 1
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,50 @@ def _validate_feature_values(frame: pd.DataFrame) -> None:
         )
 
 
+def _normalize_integer_output(
+    series: pd.Series, *, nullable: bool
+) -> pd.api.extensions.ExtensionArray:
+    """Validate original scalars before conversion can round or wrap them."""
+    normalized: list[int | None] = []
+    invalid = 0
+    dtype = getattr(series.dtype, "numpy_dtype", series.dtype)
+    dtype_precision = None
+    if isinstance(dtype, np.dtype) and dtype.kind == "f":
+        dtype_precision = int(np.finfo(dtype).nmant) + 1
+    # Iterating the backing array preserves float32 (rather than boxing it to float64).
+    for value, missing in zip(series.array, series.isna(), strict=True):
+        if nullable and missing:
+            normalized.append(None)
+            continue
+        if isinstance(value, (bool, np.bool_, np.timedelta64)):
+            invalid += 1
+            continue
+        if isinstance(value, Integral):
+            integer = int(value)
+        elif nullable and isinstance(value, (float, np.floating)) and np.isfinite(value):
+            integer = int(value)
+            float_type = type(value) if isinstance(value, np.floating) else float
+            precision = int(np.finfo(float_type).nmant) + 1
+            if dtype_precision is not None:
+                precision = min(precision, dtype_precision)
+            if value != integer or abs(integer) >= (1 << precision):
+                invalid += 1
+                continue
+        else:
+            invalid += 1
+            continue
+        if not INT64_MIN <= integer <= INT64_MAX:
+            invalid += 1
+            continue
+        normalized.append(integer)
+    if invalid:
+        kind = "nullable numeric" if nullable else "integer"
+        raise ValueError(
+            f"{series.name} violates the {kind} contract (exact signed int64); count={invalid}"
+        )
+    return pd.array(normalized, dtype="Int64" if nullable else "int64")
+
+
 def canonicalize_feature_frame(frame: pd.DataFrame) -> pd.DataFrame:
     """Normalize engine output and validate types, domains, and history consistency."""
 
@@ -128,8 +174,7 @@ def canonicalize_feature_frame(frame: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(
             f"Unexpected feature schema; missing={missing}, unexpected={unexpected}"
         )
-    result = frame.loc[:, OUTPUT_COLUMNS].copy().sort_values("score_id", kind="stable")
-    result = result.reset_index(drop=True)
+    result = frame.loc[:, OUTPUT_COLUMNS].copy()
     for column in ("score_id", "session_id", "user_id", "country", "source"):
         invalid_value = result[column].map(
             lambda value: not isinstance(value, str) or not value.strip()
@@ -140,6 +185,7 @@ def canonicalize_feature_frame(frame: pd.DataFrame) -> pd.DataFrame:
                 f"{column} violates the non-empty string contract; count={int(invalid.sum())}"
             )
         result[column] = result[column].astype("string")
+    result = result.sort_values("score_id", kind="stable").reset_index(drop=True)
     for column in (
         "score_at_us",
         "age",
@@ -148,40 +194,9 @@ def canonicalize_feature_frame(frame: pd.DataFrame) -> pd.DataFrame:
         "pages_observed_at_score_time",
         "unique_page_categories_observed",
     ):
-        invalid_type = result[column].map(
-            lambda value: isinstance(value, (bool, np.bool_))
-            or not isinstance(value, Integral)
-        )
-        if invalid_type.any():
-            raise ValueError(
-                f"{column} violates the integer contract; count={int(invalid_type.sum())}"
-            )
-        result[column] = result[column].astype("int64")
+        result[column] = _normalize_integer_output(result[column], nullable=False)
     for column in ("feature_max_event_at_us", "seconds_since_last_page_view"):
-        non_missing = result[column].notna()
-        invalid_type = non_missing & result[column].map(
-            lambda value: isinstance(value, (bool, np.bool_))
-            or not isinstance(value, Real)
-        )
-        if invalid_type.any():
-            raise ValueError(
-                f"{column} violates the nullable numeric contract; "
-                f"count={int(invalid_type.sum())}"
-            )
-        numeric = pd.to_numeric(result[column], errors="raise")
-        non_finite = non_missing & ~numeric.map(
-            lambda value: bool(np.isfinite(value)) if pd.notna(value) else True
-        )
-        non_integral = non_missing & numeric.map(
-            lambda value: bool(value % 1 != 0) if pd.notna(value) else False
-        )
-        invalid_numeric = non_finite | non_integral
-        if invalid_numeric.any():
-            raise ValueError(
-                f"{column} violates the finite integer contract; "
-                f"count={int(invalid_numeric.sum())}"
-            )
-        result[column] = numeric.astype("Int64")
+        result[column] = _normalize_integer_output(result[column], nullable=True)
     if result["score_id"].duplicated().any():
         raise ValueError("Feature output contains duplicate score_id rows")
     if (result["feature_max_event_at_us"] >= result["score_at_us"]).fillna(False).any():

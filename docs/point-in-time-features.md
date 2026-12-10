@@ -108,6 +108,15 @@ stress cases for the transformation, not realistic session lengths or model-perf
 
 ### Output semantic invariants
 
+Output normalization checks numeric scalars before conversion. Required integer fields must be
+integer-typed and fit signed 64-bit range; boolean values are not integers here. Nullable event
+time and recency keep exact integers beside nulls without passing through floating-point inference.
+Finite whole-valued floats are accepted for nullable fields only below the first ambiguous integer
+magnitude of their precision (for example, `abs(x) < 2**53` for float64 and `abs(x) < 2**24` for
+float32). This prevents overflow and unsafe casts, but cannot recover information already lost
+before the frame reached the normalizer. Use an integer or nullable integer timestamp column when
+constructing frames.
+
 The shared canonicalizer validates more than engine agreement. From package 0.2.2, every output
 must also satisfy:
 
